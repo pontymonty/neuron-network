@@ -8,12 +8,13 @@ use {
         config::LaneConfig,
         genesis::Genesis,
         lane::{core::error::RunError, lock::lock},
+        mapped_file::mapped_file,
         memory::{self, CardsMemory, Needs},
         models,
     },
     anyhow::{bail, Result},
     log::{info, warn},
-    neuron_llm_core::layout::Model,
+    neuron_llm_core::layout::{Error as ParseError, Model},
     neuron_llm_engine::{
         pool::{self, Place},
         Options,
@@ -228,7 +229,6 @@ impl Copies {
         &self.data_dir
     }
 
-    /// Model `address`, read from its file the first time.
     pub fn model(&self, address: &Pubkey) -> Result<&'static Model<'static>, RunError> {
         if let Some(model) = self.model_in_memory(address) {
             return Ok(model);
@@ -241,12 +241,12 @@ impl Copies {
             }
         }
         let started = Instant::now();
-        let read = read_for_good(address, &file);
-        if let (Some(version), Err(why @ RunError::NotAModel { .. })) = (version, &read) {
+        let opened = open_for_good(address, &file);
+        if let (Some(version), Err(why @ RunError::NotAModel { .. })) = (version, &opened) {
             lock(&self.not_models).insert(*address, (version, why.clone()));
         }
-        let model = read?;
-        info!("lane: read model {address} in {:.1?}", started.elapsed());
+        let model = opened?;
+        info!("lane: opened model {address} in {:.1?}", started.elapsed());
         lock(&self.models).insert(*address, model);
         Ok(model)
     }
@@ -324,16 +324,16 @@ fn version_of(file: &Path) -> Option<FileVersion> {
     Some((found.len(), found.modified().ok()?))
 }
 
-fn read_for_good(address: &Pubkey, file: &Path) -> Result<&'static Model<'static>, RunError> {
-    let bytes = std::fs::read(file).map_err(|e| RunError::ModelFile {
-        path: file.display().to_string(),
+fn open_for_good(address: &Pubkey, path: &Path) -> Result<&'static Model<'static>, RunError> {
+    let file = mapped_file(path).map_err(|e| RunError::ModelFile {
+        path: path.display().to_string(),
         why: e.to_string(),
     })?;
-    let model = Model::parse_final(Box::leak(bytes.into_boxed_slice())).map_err(|e| {
-        RunError::NotAModel {
-            model: *address,
-            why: format!("{e:?}"),
-        }
-    })?;
+    let not_a_model = |e: ParseError| RunError::NotAModel {
+        model: *address,
+        why: format!("{e:?}"),
+    };
+    Model::parse_final(&file).map_err(not_a_model)?;
+    let model = Model::parse_final(Box::leak(Box::new(file))).map_err(not_a_model)?;
     Ok(Box::leak(Box::new(model)))
 }

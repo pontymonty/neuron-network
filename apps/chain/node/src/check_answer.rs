@@ -18,6 +18,7 @@ use {
         follow::{safe_genesis_path, their_genesis, SolanaOptions, Source},
         genesis::{sync_dir, MODELS_DIR},
         lane::{answer_text, fingerprint_start, fingerprint_step},
+        mapped_file::mapped_file,
         proof::{linked, AnswerProof, BlockHeader, NotTheModel, Recorded},
         rpc::MAX_HEADERS,
         settlement::{Posted, RollupState, Settlement},
@@ -31,7 +32,6 @@ use {
     solana_hash::Hash,
     solana_pubkey::Pubkey,
     std::{
-        fs::File,
         path::{Path, PathBuf},
         time::{Duration, Instant},
     },
@@ -392,11 +392,7 @@ fn read(
     settled: Settled,
 ) -> Result<Checked> {
     let started = Instant::now();
-    let opened = File::open(file).with_context(|| format!("opening {}", file.display()))?;
-    // SAFETY: the file is only read. If something else changes it meanwhile, the words come out
-    // wrong or the process is stopped; nothing here relies on its bytes staying the same.
-    let blob = unsafe { memmap2::Mmap::map(&opened) }
-        .with_context(|| format!("reading {}", file.display()))?;
+    let blob = mapped_file(file).with_context(|| format!("reading {}", file.display()))?;
     // Before anything of it is run: it may have come from a node nobody knows.
     match proof.names_model(&question, before, &blob) {
         Ok(()) => {}

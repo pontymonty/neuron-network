@@ -19,6 +19,7 @@ pub mod kept_json;
 pub mod lane;
 pub mod link;
 pub mod link_words;
+mod mapped_file;
 pub mod memory;
 pub mod models;
 pub mod node;
